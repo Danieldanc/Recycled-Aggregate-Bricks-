@@ -1,0 +1,355 @@
+# ============================================================
+# SVR — Recycled Aggregate Brick Compressive Strength Predictor
+# GUI Application  |  Python + Tkinter
+# Compatible with Visual Basic via subprocess / COM call
+# Dataset: RA, CA, Density, Curing, Absorption → Compressive Strength
+# Default brick size: Length 22.5 cm | Breadth 11 cm | Depth 8 cm
+# ============================================================
+
+import tkinter as tk
+from tkinter import ttk, messagebox, font as tkfont
+import numpy as np
+import pandas as pd
+import warnings
+warnings.filterwarnings('ignore')
+
+from sklearn.svm import SVR
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split, cross_val_score, KFold
+from sklearn.metrics import r2_score, mean_squared_error, mean_absolute_error
+
+# ═══════════════════════════════════════════════════════════
+# 1.  TRAIN MODEL ON STARTUP  (embedded dataset — no file needed)
+# ═══════════════════════════════════════════════════════════
+RAW_DATA = {
+    'RA':       [50,100,  0, 75, 25, 50,100,  0, 75, 25,
+                 50,100,  0, 75, 25, 50,100,  0, 75, 25],
+    'CA':       [50,  0,100, 25, 75, 50,  0,100, 25, 75,
+                 50,  0,100, 25, 75, 50,  0,100, 25, 75],
+    'Density':  [2256.6,2230.3,2420.2,2374.7,2279.3,
+                 2256.6,2230.3,2420.2,2374.7,2279.3,
+                 2256.6,2230.3,2420.2,2374.7,2279.3,
+                 2256.6,2230.3,2420.2,2374.7,2279.3],
+    'Curing':   [7,7,7,7,7, 21,21,21,21,21,
+                 28,28,28,28,28, 56,56,56,56,56],
+    'Absorption':[6.89,8.71,5.15,7.46,6.34,
+                  9.99,13.65,8.12,11.06,9.34,
+                  10.68,14.70,9.13,12.44,10.32,
+                  11.05,14.95,9.45,12.98,10.99],
+    'CS':       [15.59,13.92,18.49,14.93,16.94,
+                 20.06,18.14,22.42,21.64,21.32,
+                 21.65,20.21,23.62,21.91,22.31,
+                 26.79,23.07,28.11,24.14,25.01],
+}
+
+df  = pd.DataFrame(RAW_DATA)
+X   = df[['RA','CA','Density','Curing','Absorption']].values
+y   = df['CS'].values
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=18)
+
+scaler     = StandardScaler()
+Xtr_sc     = scaler.fit_transform(X_train)
+Xte_sc     = scaler.transform(X_test)
+X_sc_full  = scaler.transform(X)
+
+# Optimised hyperparameters from two-stage tuning
+model = SVR(kernel='rbf', C=150, epsilon=0.0025, gamma=0.01)
+model.fit(Xtr_sc, y_train)
+
+train_r2  = r2_score(y_train, model.predict(Xtr_sc))
+test_r2   = r2_score(y_test,  model.predict(Xte_sc))
+test_rmse = np.sqrt(mean_squared_error(y_test, model.predict(Xte_sc)))
+test_mae  = mean_absolute_error(y_test, model.predict(Xte_sc))
+
+kf    = KFold(n_splits=5, shuffle=True, random_state=42)
+cv_r2 = cross_val_score(model, X_sc_full, y, cv=kf, scoring='r2')
+cv_mean, cv_std = cv_r2.mean(), cv_r2.std()
+
+# ═══════════════════════════════════════════════════════════
+# 2.  STRENGTH CLASS LOOKUP
+# ═══════════════════════════════════════════════════════════
+def strength_class(mpa):
+    if   mpa < 5:   return "Below Class 5  — Non-structural",       "#c0392b"
+    elif mpa < 10:  return "Class 5  (≥ 5 MPa)  — General Masonry", "#e67e22"
+    elif mpa < 15:  return "Class 10 (≥10 MPa)  — Load-Bearing",    "#f39c12"
+    elif mpa < 20:  return "Class 15 (≥15 MPa)  — Structural",      "#27ae60"
+    else:           return "Class 20+ (≥20 MPa)  — High Strength",   "#1a5276"
+
+# ═══════════════════════════════════════════════════════════
+# 3.  COLOUR PALETTE  (matching sample GUI)
+# ═══════════════════════════════════════════════════════════
+BG_DARK    = "#1a2940"   # title bar navy
+BG_MID     = "#1f3a5f"   # subtitle bar
+BG_LIGHT   = "#d6e4f0"   # info bar
+BG_MAIN    = "#eaf2fb"   # window background
+BG_FRAME   = "#f0f5fb"   # panel background
+BG_ENTRY   = "#ffffff"
+BG_OUTPUT  = "#ffffff"
+FG_WHITE   = "#ffffff"
+FG_DARK    = "#1a2940"
+FG_BLUE    = "#1a5276"
+FG_ORANGE  = "#e67e22"
+FG_GREY    = "#555555"
+FG_GREEN   = "#1e8449"
+FG_RED     = "#c0392b"
+BORDER_CLR = "#aabcd0"
+BTN_CALC   = "#1e8449"   # green
+BTN_RESET  = "#c0392b"   # red
+BTN_LOAD   = "#1a5276"   # navy
+
+LABEL_TAGS = {
+    "RA":         ("X01", "RA — Recycled Aggregate  (%)"),
+    "CA":         ("X02", "CA — Conventional Aggregate  (%)"),
+    "Density":    ("X03", "Density  (kg/m³)"),
+    "Curing":     ("X04", "Curing Age  (days)"),
+    "Absorption": ("X05", "Water Absorption  (%)"),
+}
+
+DEFAULTS = {
+    "RA": 50.0,  "CA": 50.0,
+    "Density": 2256.6,  "Curing": 28.0,  "Absorption": 10.68,
+}
+
+VALID_RANGES = {
+    "RA":         (0,   100),
+    "CA":         (0,   100),
+    "Density":    (1500, 2500),
+    "Curing":     (7,   56),
+    "Absorption": (5,   19),
+}
+
+EXAMPLE_VALUES = {
+    "RA": 25.0,  "CA": 75.0,
+    "Density": 2279.3, "Curing": 56.0, "Absorption": 10.99,
+}
+
+# ═══════════════════════════════════════════════════════════
+# 4.  GUI CLASS
+# ═══════════════════════════════════════════════════════════
+class RABPredictorGUI:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("SVR — Recycled Aggregate Brick  |  Compressive Strength Predictor")
+        self.root.resizable(False, False)
+        self.root.configure(bg=BG_MAIN)
+
+        # Centre window
+        W, H = 920, 622
+        sw = root.winfo_screenwidth()
+        sh = root.winfo_screenheight()
+        root.geometry(f"{W}x{H}+{(sw-W)//2}+{(sh-H)//2}")
+
+        self.entries = {}
+        self._build_ui()
+
+    # ── UI CONSTRUCTION ──────────────────────────────────────
+    def _build_ui(self):
+        self._title_block()
+        self._brick_info()
+        self._input_panel()
+        self._output_panel()
+        self._button_bar()
+
+    # Title & subtitle bars
+    def _title_block(self):
+        tk.Frame(self.root, bg=BG_DARK, height=54).pack(fill='x')
+        lbl = tk.Label(
+            self.root, text="Brick Compressive Strength Predictor",
+            bg=BG_DARK, fg=FG_WHITE,
+            font=("Times New Roman", 18, "bold"))
+        lbl.place(x=0, y=8, width=920)
+
+    # Info bar: model | dataset | split
+    def _info_bar(self):
+        bar = tk.Frame(self.root, bg=BG_LIGHT, height=28)
+        bar.place(x=0, y=84, width=920)
+        info = (f"  Model: SVR  (RBF kernel)   |   "
+                f"C = 150,  ε = 0.0025,  γ = 0.01   |   "
+                f"Dataset: RAB Compressive Strength   |   Split: 70 / 30  ")
+        tk.Label(bar, text=info, bg=BG_LIGHT, fg=FG_BLUE,
+                 font=("Consolas", 9, "bold")).pack(side='left', padx=6)
+
+    # Brick dimensions info strip
+    def _brick_info(self):
+        bar = tk.Frame(self.root, bg="#d0e8f8", height=24)
+        bar.place(x=0, y=54, width=920)
+        tk.Label(bar,
+            text="  Standard Brick Dimensions:   Length = 22.5 cm   |   Breadth = 11 cm   |   Depth = 8 cm",
+            bg="#d0e8f8", fg=FG_DARK,
+            font=("Times New Roman", 9, "bold")).pack(side='left', padx=6)
+
+    # ── INPUT PANEL ──────────────────────────────────────────
+    def _input_panel(self):
+        outer = tk.LabelFrame(
+            self.root, text="  Input Parameters  ",
+            font=("Times New Roman", 11, "bold"),
+            fg=FG_DARK, bg=BG_FRAME,
+            bd=2, relief='groove',
+            labelanchor='nw')
+        outer.place(x=14, y=84, width=892, height=290)
+
+        keys  = list(LABEL_TAGS.keys())
+        nrows = 3   # 3 rows, 2 cols (last row: single centred)
+
+        for idx, key in enumerate(keys):
+            tag, label = LABEL_TAGS[key]
+            col = idx % 2
+            row = idx // 2
+
+            # Outer cell frame
+            cell = tk.Frame(outer, bg=BG_FRAME)
+            pad_x = 18 if col == 0 else 10
+            cell.place(x=col * 440 + pad_x,
+                       y=row * 78 + 16,
+                       width=408, height=64)
+
+            # Tag badge
+            badge = tk.Label(cell, text=tag,
+                bg=BG_MID, fg=FG_WHITE,
+                font=("Consolas", 9, "bold"),
+                width=4, relief='flat', bd=0)
+            badge.place(x=0, y=16)
+
+            # Feature label
+            tk.Label(cell, text=label,
+                bg=BG_FRAME, fg=FG_DARK,
+                font=("Times New Roman", 11, "bold"),
+                anchor='w').place(x=38, y=4, width=260)
+
+            # = sign
+            tk.Label(cell, text="=", bg=BG_FRAME, fg=FG_DARK,
+                font=("Times New Roman", 13, "bold")).place(x=296, y=4)
+
+            # Entry field
+            var = tk.StringVar(value=str(DEFAULTS[key]))
+            ent = tk.Entry(cell, textvariable=var,
+                width=9, font=("Consolas", 12, "bold"),
+                bg=BG_ENTRY, fg=FG_BLUE,
+                relief='solid', bd=1,
+                justify='center',
+                highlightthickness=1,
+                highlightbackground=BORDER_CLR,
+                highlightcolor=BG_MID)
+            ent.place(x=314, y=2, height=28)
+            self.entries[key] = var
+
+            # Valid range hint
+            lo, hi = VALID_RANGES[key]
+            hint = f"[{lo} – {hi}]"
+            tk.Label(cell, text=hint, bg=BG_FRAME, fg="#888888",
+                font=("Consolas", 8)).place(x=314, y=34)
+
+            # Bind Enter key to calculate
+            ent.bind('<Return>', lambda e: self._calculate())
+
+        # Constraint note below inputs
+        tk.Label(outer,
+            text="⚠  RA + CA must equal 100%   |   All values must lie within the valid range shown",
+            bg=BG_FRAME, fg="#7f8c8d",
+            font=("Times New Roman", 9, "italic")).place(x=14, y=248)
+
+    # ── OUTPUT PANEL ─────────────────────────────────────────
+    def _output_panel(self):
+        out_frame = tk.LabelFrame(
+            self.root, text="  Prediction Output  ",
+            font=("Times New Roman", 11, "bold"),
+            fg=FG_DARK, bg=BG_FRAME,
+            bd=2, relief='groove',
+            labelanchor='nw')
+        out_frame.place(x=14, y=382, width=892, height=170)
+
+        # ── Left: predicted value ──
+        left = tk.Frame(out_frame, bg=BG_OUTPUT, relief='solid', bd=1)
+        left.place(x=10, y=12, width=872, height=110)
+
+        tk.Label(left, text="Predicted Compressive Strength",
+            bg=BG_OUTPUT, fg=FG_DARK,
+            font=("Times New Roman", 11, "bold")).place(x=10, y=8)
+
+        self.lbl_mpa = tk.Label(left, text="—",
+            bg=BG_OUTPUT, fg=FG_ORANGE,
+            font=("Times New Roman", 34, "bold"))
+        self.lbl_mpa.place(x=10, y=35)
+
+    # ── BUTTON BAR ───────────────────────────────────────────
+    def _button_bar(self):
+        bar = tk.Frame(self.root, bg=BG_MAIN)
+        bar.place(x=14, y=562, width=892, height=46)
+
+        btn_cfg = dict(
+            font=("Times New Roman", 12, "bold"),
+            fg=FG_WHITE, relief='flat', cursor='hand2',
+            activeforeground=FG_WHITE, bd=0,
+        )
+
+        tk.Button(bar, text="▶  Calculate Compressive Strength",
+            bg=BTN_CALC, activebackground="#1a7a3c",
+            command=self._calculate, **btn_cfg
+        ).place(x=0, y=4, width=290, height=38)
+
+        tk.Button(bar, text="↺  Reset All Inputs",
+            bg=BTN_RESET, activebackground="#a93226",
+            command=self._reset, **btn_cfg
+        ).place(x=304, y=4, width=254, height=38)
+
+        tk.Button(bar, text="⊕  Load Example Values",
+            bg=BTN_LOAD, activebackground="#154360",
+            command=self._load_example, **btn_cfg
+        ).place(x=572, y=4, width=252, height=38)
+
+    # ── ACTIONS ──────────────────────────────────────────────
+    def _calculate(self):
+        # --- Read and validate inputs ---
+        vals = {}
+        for key, var in self.entries.items():
+            raw = var.get().strip()
+            try:
+                v = float(raw)
+            except ValueError:
+                messagebox.showerror("Input Error",
+                    f"'{key}' contains a non-numeric value: '{raw}'")
+                return
+            lo, hi = VALID_RANGES[key]
+            if not (lo <= v <= hi):
+                messagebox.showwarning("Range Warning",
+                    f"'{key}' = {v} is outside the training range [{lo} – {hi}].\n"
+                    f"Prediction may be unreliable (extrapolation).")
+            vals[key] = v
+
+        # RA + CA constraint
+        if abs(vals['RA'] + vals['CA'] - 100.0) > 0.1:
+            messagebox.showerror("Constraint Error",
+                f"RA ({vals['RA']}%) + CA ({vals['CA']}%) = "
+                f"{vals['RA']+vals['CA']}%\nThese must sum to exactly 100%.")
+            return
+
+        # --- Predict ---
+        x_in  = np.array([[vals['RA'], vals['CA'],
+                           vals['Density'], vals['Curing'],
+                           vals['Absorption']]])
+        x_sc  = scaler.transform(x_in)
+        pred  = model.predict(x_sc)[0]
+
+        # --- Display ---
+        self.lbl_mpa.config(text=f"{pred:.2f}  MPa")
+
+    def _reset(self):
+        for key, var in self.entries.items():
+            var.set(str(DEFAULTS[key]))
+        self.lbl_mpa.config(text="—", fg=FG_ORANGE)
+
+    def _load_example(self):
+        for key, var in self.entries.items():
+            var.set(str(EXAMPLE_VALUES[key]))
+        self._calculate()
+
+
+# ═══════════════════════════════════════════════════════════
+# 5.  ENTRY POINT
+# ═══════════════════════════════════════════════════════════
+if __name__ == "__main__":
+    root = tk.Tk()
+    app  = RABPredictorGUI(root)
+    root.mainloop()
